@@ -3,6 +3,7 @@
 // ед.: g, ml или pc (штуки). У штучных товаров после ед. указан вес одной штуки: pc55
 // источник: m = средняя цена супермаркетов за ноябрь 2026 (index.minfin.com.ua), e = моя прикидка, проверь по чеку
 // У весового товара «упаковка» — шаг взвешивания, цена указана за этот шаг.
+import { ATB } from './atb.js';
 const RAW = `
 egg|Яйца|🥚|dairy|pc55|10|74.5|155|12.6|10.6|1.1|egg animal|m
 milk|Молоко|🥛|dairy|ml|900|67.4|52|2.9|2.6|4.7|milk animal|m
@@ -91,5 +92,11 @@ for (const line of RAW.trim().split('\n')) {
   const [id, name, emoji, cat, u, pack, price, kcal, p, f, c, tags, src] = line.split('|');
   const pc = u.startsWith('pc');
   P[id] = { id, name, emoji, cat, unit: pc ? 'pc' : u, gpc: pc ? +u.slice(2) : 1, pack: +pack, price: +price,
+    base: +pack, avg: +price, guess: src === 'e', shop: '',
     kcal: +kcal, p: +p, f: +f, c: +c, tags: tags ? tags.split(' ') : [], est: src === 'e' };
+}
+/** Подставляет упаковки и цены выбранного магазина. Чего в нём не нашли, остаётся средним и помечается «≈». */
+export function useStore(name) {
+  const S = name === 'АТБ' ? ATB : null;
+  for (const k in P) { const p = P[k], i = S?.[k]; p.pack = i ? i[0] : p.base; p.price = i ? i[1] : p.avg; p.shop = i ? i[2] : ''; p.est = S ? !i : p.guess; }
 }

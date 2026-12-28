@@ -1,8 +1,12 @@
-import { P, CATS, PRICE_DATE } from './data/products.js';
+import { P, CATS, PRICE_DATE, useStore } from './data/products.js';
+import { ATB_DATE } from './data/atb.js';
 import { R } from './data/recipes.js';
 import * as E from './engine.js';
 
-const tg = window.Telegram?.WebApp, inTg = !!tg?.initData;
+// Библиотека Telegram грузится параллельно (см. index.html), рисуем не дожидаясь её: attach() подключит, когда придёт.
+const launch = new URLSearchParams(location.hash.slice(1)), inTg = !!window.dotyanuTg;
+let tg = null;
+const atbDay = ATB_DATE.split('-').reverse().join('.');
 const $ = s => document.querySelector(s), app = $('#app');
 const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'], DAYF = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье'];
 const MEAL = { B: 'Завтрак', L: 'Обед', D: 'Ужин', S: 'Перекус' };
@@ -20,22 +24,23 @@ const DISL = [['beef', '🥩', 'Говядина'], ['pork', '🥓', 'Свини
 
 const DEF = { step: 0, store: '', adults: 1, kids: 0, meals: ['B', 'L', 'D'], days: [], kitchen: ['stove'], diet: 'any', styles: [], kcal: 0, body: { sex: 'm', age: 30, h: 175, w: 75, act: 1.375, goal: 1 }, allergies: [], dislikes: [], pantry: ['oil', 'sugar'], budget: 0, hidden: [], fav: [] };
 let cfg = structuredClone(DEF), plan = null, misc = { prices: {}, got: [], cooked: [] };
-let view = 'step', est = null, open = 0, tab = 'ing', q = '', cat = 'all', swapAll = false, timer;
+let view = 'step', est = null, open = 0, tab = 'ing', q = '', cat = 'all', swapAll = false;
 
 /* ---------- хранение: localStorage + облако Telegram ---------- */
-const cloud = inTg && tg.isVersionAtLeast?.('6.9') ? tg.CloudStorage : null;
+let cloud = null;
 let saveT;
 function save() {
-  if (!live0 && !touched) return; // до ответа облака не затираем его пустой анкетой
+  if (!live0 && !touched) return; // до ответа облака не считаем пустую анкету свежей
   const d = { cfg, plan, misc, at: Date.now() };
   try { localStorage.setItem('dotyanu', JSON.stringify(d)); } catch { /* приватный режим */ }
   clearTimeout(saveT);
-  if (cloud) saveT = setTimeout(() => { for (const k of ['cfg', 'plan', 'misc']) cloud.setItem(k, JSON.stringify(d[k])); cloud.setItem('at', String(d.at)); }, 700);
+  if (cloud && live0) saveT = setTimeout(() => { for (const k of ['cfg', 'plan', 'misc']) cloud.setItem(k, JSON.stringify(d[k])); cloud.setItem('at', String(d.at)); }, 700);
 }
 function take(d) {
   if (!d?.cfg) return;
   cfg = { ...structuredClone(DEF), ...d.cfg }; misc = { prices: {}, got: [], cooked: [], ...d.misc };
   plan = Array.isArray(d.plan) && d.plan.every(s => R[s.r]) ? d.plan : null;
+  useStore(cfg.store);
 }
 /* Сначала рисуем то, что есть на устройстве, облако подтягиваем следом: оно может отвечать долго или не ответить вовсе */
 let live0 = false, touched = false;
@@ -67,7 +72,7 @@ const opt = (a, [v, e, n, sub], sel) => pick(a, v, sel, emo(e), n, sub);
 const seg = (a, list, cur, pre = '') => `<div class="seg">${list.map(([v, n]) => `<button class="${on(cur === v)}" ${att(a, pre + v, cur === v)}>${n}</button>`).join('')}</div>`;
 const line = (n, v, id = '') => `<div class="cell"><span class="t"><b>${n}</b></span><span class="v k"${id}>${v}</span></div>`;
 /* в Telegram «Назад» рисует он сам, вторую кнопку не показываем */
-const ownBack = !(inTg && tg.isVersionAtLeast?.('6.1'));
+let ownBack = !inTg;
 const hue = id => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 const bgOf = id => `--h:${hue(id) % 110}`;
 const pic = r => `<span class="pic" style="${bgOf(r.id)}">${r.emoji}</span>`;
@@ -96,7 +101,7 @@ const empty = () => cfg.meals.filter(m => !E.candidates(cfg, m).length);
 const poolHint = () => { const e = empty(); if (e.length) return `!Не осталось рецептов: ${e.map(m => MEAL[m].toLowerCase()).join(', ')}. Ослабь ограничения или добавь технику.`; const n = poolSize(); return `Подходит ${n} ${plural(n, 'рецепт', 'рецепта', 'рецептов')}`; };
 
 const STEPS = [
-  { t: 'Где ты покупаешь продукты?', s: `Название попадёт в список. Цены везде одни: средние по супермаркетам Украины, ${PRICE_DATE}. Любую можно поправить.`,
+  { t: 'Где ты покупаешь продукты?', s: `У АТБ цены с его сайта на ${atbDay}. Для остальных считаю по средним за ${PRICE_DATE}. Любую цену можно поправить.`,
     b: () => [['Основные', MAIN], ['Другие', OTHER]].map(([h, L]) => `<h2>${h}</h2>` + group(L.map(([n, c]) => pick('store', n, cfg.store === n, `<span class="mark" style="background:${c}">${n[0]}</span>`, n)).join(''))).join(''), ok: () => cfg.store, h: () => cfg.store ? '' : 'Выбери магазин' },
   { t: 'Кто будет есть?', s: 'Каждое блюдо сразу считаем на всех.',
     b: () => group([['adults', '🧑', 'Взрослые', 'полные порции', 1], ['kids', '🧒', 'Дети', '60% порции', 0]].map(([k, e, n, s, min]) => `<div class="cell">${emo(e)}<div class="t"><b>${n}</b><small>${s}</small></div><span class="num">${cfg[k]}</span><div class="stepper"><button data-a="cnt" data-v="${k}-" aria-label="Меньше: ${n}" ${cfg[k] <= min ? 'disabled' : ''}>${ic('minus')}</button><button data-a="cnt" data-v="${k}+" aria-label="Больше: ${n}" ${cfg[k] >= 8 ? 'disabled' : ''}>${ic('plus')}</button></div></div>`).join('')) },
@@ -154,15 +159,10 @@ function stepView() {
 }
 
 /* ---------- результат ---------- */
-const LOADS = ['Отбираем рецепты', 'Считаем корзину', 'Торгуемся с бюджетом', 'Собираем неделю'];
-const loadView = n => `<div class="load"><img src="icon.svg" alt=""><h1>Собираю меню</h1><div class="group">${LOADS.map((t, i) => `<div class="cell ld ${i < n ? 'ok' : i === n ? 'now' : ''}">${box}${t}</div>`).join('')}</div></div>`;
 function generate() {
   const p = E.build(cfg, { budget: cfg.budget, start: est.lean, thrift: cfg.budget < est.min ? 25 : 1.2, seed: Date.now() % 1e9, prices: misc.prices });
   if (!p) return toast('Не хватает рецептов под эти настройки');
-  plan = p; misc.got = []; misc.cooked = []; view = 'load'; save();
-  let n = 0; const quiet = matchMedia('(prefers-reduced-motion:reduce)').matches;
-  app.innerHTML = loadView(0); clearInterval(timer);
-  timer = setInterval(() => { if (++n > LOADS.length) { clearInterval(timer); go('week'); } else app.innerHTML = loadView(n); }, quiet ? 120 : 480);
+  plan = p; misc.got = []; misc.cooked = []; save(); go('week'); scrollTo(0, 0);
 }
 const bill = () => E.basket(plan, cfg, misc.prices);
 function weekView() {
@@ -193,7 +193,7 @@ function listView() {
   return `${ownBack ? `<div class="top"><button class="nav" data-a="back">${ic('back')}Меню</button></div>` : ''}
   <div class="body"><h1>Список покупок</h1><p class="sub">${esc(cfg.store)}, ${uah(b.total)}, в корзине ${got} из ${b.items.length}</p>
   ${Object.entries(CATS).map(([c, n]) => { const L = b.items.filter(i => P[i.k].cat === c); return L.length ? `<h2>${n}</h2>${group(L.map(i => { const p = P[i.k], d = misc.got.includes(i.k); return `<div class="cell li${d ? ' done' : ''}"><button class="chk" data-a="got" data-v="${i.k}" aria-pressed="${d}">${box}${emo(p.emoji)}<span class="t"><b>${p.name}</b><small>${E.qty(i.k, i.buy)}${left(i) ? `, нужно ${E.qty(i.k, i.need)}` : ''}</small></span></button><button class="price" data-a="price" data-v="${i.k}" aria-label="Изменить цену: ${p.name}">${p.est && misc.prices[i.k] == null ? '≈ ' : ''}${uah(i.cost)}</button></div>`; }).join(''), '')}` : ''; }).join('')}
-  <p class="foothint">Нажми на цену, чтобы вписать настоящую. «≈» значит прикидка: в статистике цены не нашлось.</p>
+  <p class="foothint">Нажми на цену, чтобы вписать настоящую. ${cfg.store === 'АТБ' ? `Цены с сайта АТБ на ${atbDay}, без акций. «≈» значит, что там товара не нашлось и цена примерная.` : `Цены средние за ${PRICE_DATE}. «≈» значит прикидка.`}</p>
   ${b.home.length ? `<h2>Возьми дома</h2>${group(b.home.map(i => `<div class="cell">${emo(P[i.k].emoji)}<span class="t"><b>${P[i.k].name}</b></span><span class="v">${E.qty(i.k, i.need)}</span></div>`).join(''))}` : ''}</div>
   <div class="foot pair">${inTg && tg.Serverless && location.hostname.endsWith('.tgcloud.ai') ? '<button class="sec" data-a="toChat">Прислать в чат</button>' : ''}<button class="cta" data-a="shareList">Отправить список</button></div>`;
 }
@@ -215,7 +215,7 @@ function swapSheet(i) {
 }
 function priceSheet(k) {
   const p = P[k], per = p.unit === 'pc' ? `за ${p.pack} шт.` : `за ${E.qty(k, p.pack)}`, loose = p.pack <= 100 && p.unit === 'g', cur = E.packPrice(k, misc.prices) * (loose ? 1000 / p.pack : 1);
-  sheet(p.name, `<p class="sub">Цена ${loose ? 'за 1 кг' : per}, ₴${p.est ? '. Сейчас это прикидка.' : `. Средняя за ${PRICE_DATE}.`}</p><input class="search" id="pr" inputmode="decimal" value="${(Math.round(cur * 100) / 100).toString().replace('.', ',')}" aria-label="Цена"><button class="cta" data-a="setPrice" data-v="${k}:${loose ? p.pack / 1000 : 1}">Сохранить</button>${misc.prices[k] != null ? `<button class="link" data-a="resetPrice" data-v="${k}">Вернуть среднюю цену</button>` : ''}`);
+  sheet(p.name, `<p class="sub">Цена ${loose ? 'за 1 кг' : per}, ₴${p.shop ? `. На сайте АТБ ${atbDay}: ${esc(p.shop)}.` : p.guess ? '. Сейчас это прикидка.' : `. Средняя за ${PRICE_DATE}.`}</p><input class="search" id="pr" inputmode="decimal" value="${(Math.round(cur * 100) / 100).toString().replace('.', ',')}" aria-label="Цена"><button class="cta" data-a="setPrice" data-v="${k}:${loose ? p.pack / 1000 : 1}">Сохранить</button>${misc.prices[k] != null ? `<button class="link" data-a="resetPrice" data-v="${k}">${p.shop ? 'Вернуть цену АТБ' : 'Вернуть среднюю цену'}</button>` : ''}`);
   $('#pr').select();
 }
 
@@ -237,7 +237,7 @@ const recalc = () => { cfg.kcal = E.mifflin(cfg.body); };
 const ACT = {
   back: goBack, close, go: v => go(v),
   next() { const s = STEPS[cfg.step]; if (s.ok && !s.ok()) return; if (cfg.step === STEPS.length - 1) return generate(); cfg.step++; enter(); },
-  store(v) { cfg.store = v; }, cnt(v) { const k = v.slice(0, -1); cfg[k] = Math.min(8, Math.max(k === 'adults' ? 1 : 0, cfg[k] + (v.endsWith('+') ? 1 : -1))); },
+  store(v) { cfg.store = v; useStore(v); }, cnt(v) { const k = v.slice(0, -1); cfg[k] = Math.min(8, Math.max(k === 'adults' ? 1 : 0, cfg[k] + (v.endsWith('+') ? 1 : -1))); },
   meals(v) { cfg.meals = flip(cfg.meals, v); }, days(v) { cfg.days = flip(cfg.days, +v).sort((a, b) => a - b); }, alldays() { cfg.days = cfg.days.length === 7 ? [] : [0, 1, 2, 3, 4, 5, 6]; },
   kitchen(v) { cfg.kitchen = flip(cfg.kitchen, v); }, diet(v) { cfg.diet = v; }, styles(v) { cfg.styles = flip(cfg.styles, v); },
   kcal(v) { if (+v) { if (!cfg.kcal) recalc(); } else cfg.kcal = 0; }, body(v) { const [k, x] = v.split(':'); cfg.body[k] = k === 'sex' ? x : +x; recalc(); },
@@ -252,19 +252,19 @@ const ACT = {
   shareList() { share(listText()); return 1; },
   toChat() { tg.Serverless.call('sendList', { text: listText() }, e => toast(e ? 'Не вышло. Напиши боту /start и попробуй снова' : 'Список уже в чате с ботом')); return 1; },
   got(v) { misc.got = flip(misc.got, v); }, price(v) { priceSheet(v); return 1; },
-  setPrice(v) { const [k, m] = v.split(':'), n = num($('#pr').value, 0, 100000, null); if (n == null) { toast('Нужна цена цифрами'); return 1; } misc.prices[k] = n * m; close(); }, resetPrice(v) { delete misc.prices[v]; close(); },
+  setPrice(v) { const [k, m] = v.split(':'), n = num($('#pr').value, 0, 100000, null); if (n == null) { toast('Нужна цена цифрами'); return 1; } misc.prices[k] = n * m * P[k].base / P[k].pack; close(); }, resetPrice(v) { delete misc.prices[v]; close(); },
   again() { est = E.estimate(cfg, misc.prices); if (!est) { toast('Не хватает рецептов под эти настройки'); return 1; } if (misc.got.length || misc.cooked.length) { sheet('Собрать другое меню?', '<p class="sub">Отметки в списке покупок и приготовленные блюда сбросятся.</p><button class="cta" data-a="againYes">Собрать другое</button>'); return 1; } generate(); return 1; },
   againYes() { close(); generate(); return 1; },
   edit() { sheet('Изменить анкету', group(STEPS.map((s, i) => `<button class="cell" data-a="jump" data-v="${i}"><span class="t"><b>${s.t}</b></span>${chev}</button>`).join(''), '') + '<button class="link red" data-a="reset">Начать с нуля</button>'); return 1; },
   jump(v) { close(); cfg.step = +v; enter(); return 1; },
   reset() { sheet('Точно с нуля?', '<p class="sub">Сотру анкету, меню, любимые и скрытые рецепты. Исправленные цены останутся.</p><button class="cta red" data-a="resetYes">Стереть и начать заново</button>'); return 1; },
-  resetYes() { close(); cfg = structuredClone(DEF); plan = null; misc = { prices: misc.prices, got: [], cooked: [] }; enter(); return 1; },
+  resetYes() { close(); cfg = structuredClone(DEF); useStore(''); plan = null; misc = { prices: misc.prices, got: [], cooked: [] }; enter(); return 1; },
 };
 const NAV = new Set(['back', 'next', 'go', 'close']);
 document.addEventListener('click', e => {
   if (e.target.id === 'sheet') return close();
   const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; touched = true; buzz();
-  const r = ACT[b.dataset.a](b.dataset.v); if (view === 'load') return; if (!NAV.has(b.dataset.a) && !r) soft(); save();
+  const r = ACT[b.dataset.a](b.dataset.v); if (!NAV.has(b.dataset.a) && !r) soft(); save();
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') goBack(); if ((e.key === 'Enter' || e.key === ' ') && e.target.classList?.contains('dev')) { e.preventDefault(); e.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); } });
 function live() { $('#ver').innerHTML = verHtml(); $('#pp').textContent = uah(cfg.budget / (E.slotsOf(cfg).length * (cfg.adults + cfg.kids))); $('.cta').disabled = !(cfg.budget > 0); }
@@ -283,15 +283,31 @@ document.addEventListener('change', e => {
 
 /* ---------- старт ---------- */
 const mql = matchMedia('(prefers-color-scheme:dark)');
+/* До прихода библиотеки цвет темы берём из параметров запуска */
+function hashDark() { try { const n = parseInt(JSON.parse(launch.get('tgWebAppThemeParams')).bg_color.slice(1), 16); return ((n >> 16) * 3 + (n >> 8 & 255) * 6 + (n & 255)) / 10 < 128; } catch { return mql.matches; } }
 function theme() {
-  const dark = inTg ? tg.colorScheme === 'dark' : mql.matches, c = dark ? '#000000' : '#F2F2F7';
+  const dark = tg ? tg.colorScheme === 'dark' : inTg ? hashDark() : mql.matches, c = dark ? '#000000' : '#F2F2F7';
   document.documentElement.dataset.theme = dark ? 'dark' : 'light'; $('meta[name=theme-color]').content = c;
-  if (inTg) try { tg.setHeaderColor(c); tg.setBackgroundColor(c); } catch { /* старый клиент */ }
+  if (tg) try { tg.setHeaderColor(c); tg.setBackgroundColor(c); } catch { /* старый клиент */ }
 }
-theme(); mql.addEventListener('change', theme);
-if (inTg) { tg.ready(); tg.expand(); try { tg.onEvent('themeChanged', theme); tg.BackButton.onClick(goBack); } catch { /* старый клиент */ } }
 const start = () => { cfg.step = Math.min(cfg.step, STEPS.length - 1); if (plan) go(new URLSearchParams(location.search).get('tab') === 'list' ? 'list' : 'week'); else enter(); };
-const loc = local();
-if (loc || !cloud) { take(loc); start(); } else app.innerHTML = '<div class="load"><span class="wait" role="status" aria-label="Загрузка"></span></div>';
-if (cloud) fromCloud(loc?.at || 0).then(d => { live0 = true; if (d && !touched) take(d); if ((d && !touched) || !loc) start(); });
-else live0 = true;
+theme(); mql.addEventListener('change', theme);
+const loc = local(); take(loc);
+start();
+
+function attach(ok) {
+  tg = ok && window.Telegram?.WebApp || null;
+  if (!tg?.initData) { tg = null; ownBack = true; live0 = true; return soft(); }
+  tg.ready(); tg.expand(); theme();
+  try { tg.onEvent('themeChanged', theme); tg.BackButton.onClick(goBack); } catch { /* старый клиент */ }
+  if (!tg.isVersionAtLeast?.('6.1')) ownBack = true;
+  soft(); // «Назад» и кнопки, которым нужен Telegram
+  if (!tg.isVersionAtLeast?.('6.9')) { live0 = true; return; }
+  cloud = tg.CloudStorage;
+  fromCloud(loc?.at || 0).then(d => {
+    live0 = true;
+    // На новом устройстве сохранённое в облаке важнее пары нажатий, сделанных до его ответа
+    if (d && (!touched || !loc)) { close(); take(d); start(); } else if (touched) save();
+  });
+}
+if (inTg) window.dotyanuTg.then(attach); else live0 = true;

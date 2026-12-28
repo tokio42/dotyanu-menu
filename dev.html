@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Дотяну — меню на неделю под бюджет</title>
+<meta name="description" content="Меню на неделю и список покупок под твой бюджет.">
+<meta name="theme-color" content="#F2F2F7">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+<script>
+/* Если приложение не запустилось, показываем причину вместо пустого экрана */
+(function () {
+  var why = '';
+  function show(m) {
+    why = why || m;
+    var a = document.getElementById('app');
+    if (a && !a.innerHTML) a.textContent = 'Приложение не запустилось. ' + why;
+  }
+  addEventListener('error', function (e) { show(e.message || 'Не загрузился файл: ' + ((e.target && (e.target.src || e.target.href)) || '?')); }, true);
+  addEventListener('unhandledrejection', function (e) { show(String(e.reason)); });
+  addEventListener('load', function () { setTimeout(function () { show('Нет ответа (' + document.readyState + ').'); }, 8000); });
+})();
+</script>
+<script>
+/* Библиотека Telegram нужна только внутри Telegram и не должна задерживать первый кадр */
+(function () {
+  var s; try { s = sessionStorage.getItem('__telegram__initParams') || ''; } catch (e) { s = ''; }
+  if (!/tgWebAppData=[^&]/.test(location.hash) && !/"tgWebAppData":"[^"]/.test(s)) return;
+  window.dotyanuTg = new Promise(function (ok) {
+    var j = document.createElement('script'), t = setTimeout(function () { ok(false); }, 6000);
+    j.src = 'https://telegram.org/js/telegram-web-app.js'; j.async = true;
+    j.onload = function () { clearTimeout(t); ok(true); }; j.onerror = function (e) { e.stopPropagation(); clearTimeout(t); ok(false); };
+    document.head.appendChild(j);
+  });
+})();
+</script>
+</head>
+<body>
+<div id="app"></div>
+<div id="sheet" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

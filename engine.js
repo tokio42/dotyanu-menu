@@ -38,7 +38,8 @@ export function needs(plan, cfg) {
   for (const s of plan) { const r = R[s.r], b = batch(r, s.m, cfg); for (const [k, a] of r.ing) n[k] = (n[k] || 0) + a * b; }
   return n;
 }
-export const packPrice = (k, prices) => prices?.[k] ?? P[k].price;
+/** Своя цена хранится за базовую упаковку, у магазина упаковка может быть другой. */
+export const packPrice = (k, prices) => prices?.[k] != null ? prices[k] * P[k].pack / P[k].base : P[k].price;
 export const packs = (k, need) => Math.ceil(need / P[k].pack - 1e-6);
 
 /** Чек в магазине: целые пачки, без того, что уже есть дома. */
@@ -51,7 +52,6 @@ export function basket(plan, cfg, prices) {
   }
   return { items, home, total };
 }
-const sum = (n, cfg, prices, skip) => { let t = 0; for (const k in n) if (!skip.has(k) && n[k] > 1e-6) t += packs(k, n[k]) * packPrice(k, prices); return t; };
 
 export function liking(r, meal, cfg) {
   let s = 0;
@@ -66,53 +66,56 @@ export function liking(r, meal, cfg) {
 }
 export function rng(seed) { let a = seed >>> 0; return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
+/* Для скорости считаем в массивах: у каждого товара номер, у рецепта список номеров и количеств. */
+const KEYS = Object.keys(P), NO = Object.fromEntries(KEYS.map((k, i) => [k, i]));
+for (const r of all) { const m = new Map(); for (const [k, a] of r.ing) m.set(NO[k], (m.get(NO[k]) || 0) + a); r.ix = Int16Array.from(m.keys()); r.am = Float64Array.from(m.values()); }
+const REP = [0, 0, 5, 9, 14];
+
 /** thrift: насколько цена важнее вкуса. 1 — обычный режим, 6 — «денег нет, но мы держимся». */
 export function build(cfg, { budget = Infinity, thrift = 1, seed = 1, prices, restarts = 3, start } = {}) {
   const slots = slotsOf(cfg); if (!slots.length) return null;
   const pool = {}; for (const m of cfg.meals) { pool[m] = candidates(cfg, m); if (!pool[m].length) return null; }
-  const rand = rng(seed), skip = new Set(cfg.pantry), norm = Math.max(0.6, portions(cfg)) * 10;
+  const rand = rng(seed), norm = Math.max(0.6, portions(cfg)) * 10;
   const noise = {}; for (const r of all) noise[r.id] = rand() * 1.5;
-  const score = {}; for (const m of cfg.meals) for (const r of pool[m]) score[m + r.id] = liking(r, m, cfg) + noise[r.id];
   const roomy = cfg.styles.includes('batch') ? 0.5 : 1;
+  const price = Float64Array.from(KEYS, k => cfg.pantry.includes(k) ? 0 : packPrice(k, prices)), pack = Float64Array.from(KEYS, k => P[k].pack);
+  // Кандидат на приём пищи: вкус и количества уже умножены на число порций.
+  const cand = {}; for (const m of cfg.meals) cand[m] = pool[m].map(r => { const b = batch(r, m, cfg); return { id: r.id, ix: r.ix, am: r.am.map(a => a * b), like: liking(r, m, cfg) + noise[r.id] }; });
+  const S = slots.map(s => cand[s.m]), n = slots.length;
+  const costOf = (k, a) => a > 1e-6 ? Math.ceil(a / pack[k] - 1e-6) * price[k] : 0;
+  const money = c => c / norm * thrift + (c > budget ? (c - budget) / norm * 8 + 1000 : 0);
 
-  const evalPlan = (ids, need) => {
-    const cost = sum(need, cfg, prices, skip);
-    let v = cost / norm * thrift + (cost > budget ? (cost - budget) / norm * 8 + 1000 : 0);
-    const cnt = {};
-    ids.forEach((id, i) => {
-      v -= score[slots[i].m + id];
-      const c = cnt[id] = (cnt[id] || 0) + 1;
-      if (c > 1) v += [0, 0, 5, 9, 14][Math.min(c, 4)] * roomy;
-      for (let j = i - 1; j >= 0 && slots[j].d === slots[i].d; j--) if (ids[j] === id) v += 15;
-    });
-    return v;
-  };
-  const add = (need, id, m, sign) => { const r = R[id], b = batch(r, m, cfg) * sign; for (const [k, a] of r.ing) need[k] = (need[k] || 0) + a * b; };
   let best = null, bestV = Infinity;
   for (let t = 0; t < restarts; t++) {
     // Первый заход можно начать с готового дешёвого плана: тогда результат точно не выйдет за бюджет, если тот реален.
-    const ids = t === 0 && start ? start.map(s => s.r) : slots.map(s => pool[s.m][Math.floor(rand() * pool[s.m].length)].id), need = {};
-    ids.forEach((id, i) => add(need, id, slots[i].m, 1));
-    let v = evalPlan(ids, need);
+    const cur = t === 0 && start ? start.map((s, i) => S[i].find(c => c.id === s.r)) : S.map(L => L[Math.floor(rand() * L.length)]);
+    if (cur.includes(undefined)) continue;
+    const need = new Float64Array(KEYS.length), itemCost = new Float64Array(KEYS.length), cnt = {}; let cost = 0;
+    const add = (c, sign) => { for (let j = 0; j < c.ix.length; j++) { const k = c.ix[j]; need[k] += c.am[j] * sign; const v = costOf(k, need[k]); cost += v - itemCost[k]; itemCost[k] = v; } cnt[c.id] = (cnt[c.id] || 0) + sign; };
+    for (const c of cur) add(c, 1);
+    // Цена, вкус и повторы, если поставить блюдо c в приём i (сам приём i сейчас пуст).
+    const worth = (c, i) => {
+      let x = cost; for (let j = 0; j < c.ix.length; j++) { const k = c.ix[j]; x += costOf(k, need[k] + c.am[j]) - itemCost[k]; }
+      let v = money(x) - c.like + REP[Math.min((cnt[c.id] || 0) + 1, 4)] * roomy;
+      const d = slots[i].d; for (let j = i - 1; j >= 0 && slots[j].d === d; j--) if (cur[j].id === c.id) v += 15;
+      for (let j = i + 1; j < n && slots[j].d === d; j++) if (cur[j].id === c.id) v += 15;
+      return v;
+    };
     for (let pass = 0; pass < 8; pass++) {
       let moved = false;
-      for (let i = 0; i < slots.length; i++) {
-        const m = slots[i].m, old = ids[i]; let pick = old;
-        add(need, old, m, -1);
-        for (const r of pool[m]) {
-          if (r.id === old) continue;
-          ids[i] = r.id; add(need, r.id, m, 1);
-          const w = evalPlan(ids, need);
-          if (w < v - 1e-6) { v = w; pick = r.id; moved = true; }
-          add(need, r.id, m, -1);
-        }
-        ids[i] = pick; add(need, pick, m, 1);
+      for (let i = 0; i < n; i++) {
+        const old = cur[i]; add(old, -1);
+        let pick = old, v = worth(old, i);
+        for (const c of S[i]) { if (c === old) continue; const w = worth(c, i); if (w < v - 1e-6) { v = w; pick = c; moved = true; } }
+        cur[i] = pick; add(pick, 1);
       }
       if (!moved) break;
     }
-    if (v < bestV) { bestV = v; best = ids.slice(); }
+    let v = money(cost); const seen = {};
+    cur.forEach((c, i) => { v += REP[Math.min(seen[c.id] = (seen[c.id] || 0) + 1, 4)] * roomy - c.like; for (let j = i - 1; j >= 0 && slots[j].d === slots[i].d; j--) if (cur[j].id === c.id) v += 15; });
+    if (v < bestV) { bestV = v; best = cur.map(c => c.id); }
   }
-  return slots.map((s, i) => ({ ...s, r: best[i] }));
+  return best && slots.map((s, i) => ({ ...s, r: best[i] }));
 }
 
 /** Ориентиры для экрана бюджета. */
