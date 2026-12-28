@@ -8,14 +8,28 @@
 <meta name="theme-color" content="#FBF3E4">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="styles.css">
+<script>
+/* Если приложение не запустилось, показываем причину вместо пустого экрана */
+(function () {
+  var why = '';
+  function show(m) {
+    why = why || m;
+    var a = document.getElementById('app');
+    if (a && !a.innerHTML) a.textContent = 'Приложение не запустилось. ' + why;
+  }
+  addEventListener('error', function (e) { show(e.message || 'Не загрузился файл: ' + ((e.target && (e.target.src || e.target.href)) || '?')); }, true);
+  addEventListener('unhandledrejection', function (e) { show(String(e.reason)); });
+  addEventListener('load', function () { setTimeout(function () { show('Нет ответа (' + document.readyState + ').'); }, 8000); });
+})();
+</script>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
 <div id="app"></div>
 <div id="sheet" hidden></div>
 <div id="toast" role="status" aria-live="polite"></div>
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=2"></script>
 </body>
 </html>

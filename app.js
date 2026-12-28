@@ -38,7 +38,7 @@ function take(d) {
 async function load() {
   let loc = null; try { loc = JSON.parse(localStorage.getItem('dotyanu')); } catch { /* пусто */ }
   if (cloud) {
-    const c = await new Promise(res => { const t = setTimeout(() => res(null), 2500); cloud.getItems(['cfg', 'plan', 'misc', 'at'], (e, v) => { clearTimeout(t); res(e ? null : v); }); });
+    const c = await new Promise(res => { const t = setTimeout(() => res(null), 2500); try { cloud.getItems(['cfg', 'plan', 'misc', 'at'], (e, v) => { clearTimeout(t); res(e ? null : v); }); } catch { clearTimeout(t); res(null); } });
     try { if (c?.cfg && +c.at > (loc?.at || 0)) loc = { cfg: JSON.parse(c.cfg), plan: JSON.parse(c.plan || 'null'), misc: JSON.parse(c.misc || '{}') }; } catch { /* битые данные */ }
   }
   take(loc);
